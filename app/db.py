@@ -145,3 +145,15 @@ def _seed(conn: psycopg.Connection, requested_orders: int) -> None:
         (missing,),
     )
     conn.execute("ANALYZE orders")
+
+    # 交接查询的启用起点：取当前序列末值。
+    # 示例订单（含直接 SQL 灌入的数据）都在启用点之前，不进领号台账；
+    # 之后网页领用的第一个号为 last_value + 1。仅在首次初始化写入，重启沿用。
+    conn.execute(
+        """
+        INSERT INTO app_config (key, value)
+        SELECT 'activation_seq', last_value
+        FROM order_no_seq
+        ON CONFLICT (key) DO NOTHING
+        """
+    )

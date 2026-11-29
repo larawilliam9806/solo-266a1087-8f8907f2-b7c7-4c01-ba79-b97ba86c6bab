@@ -7,6 +7,13 @@ from datetime import datetime, timedelta
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from zoneinfo import ZoneInfo
 
+from .handover import (
+    HandoverError,
+    activation_seq,
+    format_order_no,
+    parse_seq,
+    query_handover,
+)
 from .orders import (
     OrderError,
     create_order,
@@ -100,7 +107,18 @@ def trial():
     return _render_trial(form, result=result)
 
 
-def _render_orders(form: dict, error: str | None = None, status: int = 200):
+def _handover_default() -> dict:
+    return {"last_seq": format_order_no(activation_seq())}
+
+
+def _render_orders(
+    form: dict,
+    error: str | None = None,
+    status: int = 200,
+    handover_form: dict | None = None,
+    handover_result=None,
+    handover_error: str | None = None,
+):
     return (
         render_template(
             "orders.html",
@@ -108,6 +126,10 @@ def _render_orders(form: dict, error: str | None = None, status: int = 200):
             data=list_orders(1),
             form=form,
             error=error,
+            activation_no=format_order_no(activation_seq()),
+            handover_form=handover_form or _handover_default(),
+            handover_result=handover_result,
+            handover_error=handover_error,
         ),
         status,
     )
@@ -123,6 +145,30 @@ def orders_page():
         data=data,
         form={"store_id": "", "amount": "", "note": ""},
         error=None,
+        activation_no=format_order_no(activation_seq()),
+        handover_form=_handover_default(),
+        handover_result=None,
+        handover_error=None,
+    )
+
+
+@bp.post("/orders/handover")
+def handover_query_view():
+    handover_form = {"last_seq": request.form.get("last_seq", "").strip()}
+    try:
+        start_seq = parse_seq(handover_form["last_seq"])
+        result = query_handover(start_seq)
+    except HandoverError as exc:
+        return _render_orders(
+            {"store_id": "", "amount": "", "note": ""},
+            handover_form=handover_form,
+            handover_error=str(exc),
+            status=400,
+        )
+    return _render_orders(
+        {"store_id": "", "amount": "", "note": ""},
+        handover_form=handover_form,
+        handover_result=result,
     )
 
 

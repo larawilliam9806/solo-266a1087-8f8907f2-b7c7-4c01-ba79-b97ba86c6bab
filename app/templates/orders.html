@@ -35,6 +35,115 @@
 </section>
 
 <section class="panel">
+  <h2>财务交接查询</h2>
+  <p class="lede">
+    按 SO 单号顺序查本批可交接的领号记录，每次最多 100 条，只统计启用点之后由网页领用的号。
+    首次请用页面给出的启用起点 <code class="mono">{{ activation_no }}</code>，
+    之后把上次交接末号填进来续查。录入成功（含草稿）的号列出对应订单；
+    领号后回滚的号记为作废、不再补发；遇到仍在入库的号会停在它前面并标出卡住的号。
+  </p>
+  <form method="post" action="{{ url_for('web.handover_query_view') }}" class="handover-form">
+    <div class="field">
+      <label for="last_seq">查询起点（上次交接末号）</label>
+      <input id="last_seq" name="last_seq" inputmode="numeric"
+             placeholder="{{ activation_no }}" value="{{ handover_form.last_seq }}" required>
+    </div>
+    <div class="actions">
+      <button type="submit" class="primary">查询可交接记录</button>
+    </div>
+  </form>
+
+  {% if handover_error %}
+  <div class="flash error" role="alert">{{ handover_error }}</div>
+  {% endif %}
+
+  {% if handover_result %}
+  <div class="handover-summary">
+    {% if handover_result.has_handover %}
+    <p>
+      本批可交接 <strong>{{ handover_result.records|length }}</strong> 条，
+      交接区间 <span class="mono">{{ handover_result.records[0].order_no }}</span>
+      至 <span class="mono">{{ handover_result.records[-1].order_no }}</span>，
+      本次交接末号为
+      <strong class="mono">SO{{ '%08d'|format(handover_result.end_seq) }}</strong>，下次续查请填它。
+    </p>
+    {% else %}
+    <p>
+      起点之后暂无可交接记录，交接末号沿用查询起点
+      <strong class="mono">SO{{ '%08d'|format(handover_result.end_seq) }}</strong>。
+    </p>
+    {% endif %}
+    {% if handover_result.stuck %}
+    <div class="flash error stuck-banner" role="alert">
+      单号 <span class="mono">{{ handover_result.stuck.order_no }}</span>
+      仍在入库（在途），已停在它前面；其后的号本次一律不交接，即使大号已先落库。
+      请等该号入库结束后再用同一末号续查。
+    </div>
+    {% endif %}
+  </div>
+
+  {% if handover_result.records %}
+  <div class="table-wrap">
+    <table class="orders-table handover-table">
+      <thead>
+        <tr>
+          <th>单号</th><th>领号状态</th><th>对应订单</th><th>门店</th>
+          <th class="num">金额</th><th>订单状态</th><th>创建时间</th><th>提交时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rec in handover_result.records %}
+        <tr class="claim-{{ rec.status }}">
+          <td class="mono">{{ rec.order_no }}</td>
+          <td>
+            {% if rec.status == 'void' %}
+            <span class="claim-badge void">作废（不补发）</span>
+            {% else %}
+            <span class="claim-badge ok">录入成功</span>
+            {% endif %}
+          </td>
+          {% if rec.order %}
+          <td class="mono">{{ rec.order.order_no }}</td>
+          <td>{{ rec.order.store_id }} · {{ rec.order.store_name }}</td>
+          <td class="num">{{ '%.2f'|format(rec.order.amount) }}</td>
+          <td>
+            <span class="status {{ rec.order.status }}">
+              {{ {'draft': '草稿', 'submitted': '已提交', 'cancelled': '已取消'}[rec.order.status] }}
+            </span>
+          </td>
+          <td class="mono">{{ rec.order.created_at|dt }}</td>
+          <td class="mono">{{ rec.order.submitted_at|dt }}</td>
+          {% else %}
+          <td class="muted" colspan="5">入库事务已回滚，无对应订单，号码作废</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if handover_result.stuck %}
+  <div class="table-wrap">
+    <table class="orders-table handover-table stuck-table">
+      <thead>
+        <tr><th>卡住的单号</th><th>状态</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">{{ handover_result.stuck.order_no }}</td>
+          <td><span class="claim-badge inflight">在途入库</span></td>
+          <td class="muted">交接末号不能越过该号；待其入库成功或作废后再续查。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  <p class="muted">本次扫描起点之后 {{ handover_result.scanned }} 条领号记录（上限 100）。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
   <div class="result-head">
     <h2>正式订单</h2>
     <span class="muted">共 {{ data.total }} 单 · 第 {{ data.page }}/{{ data.pages }} 页</span>

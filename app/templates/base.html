@@ -11,7 +11,7 @@
     <a class="brand" href="{{ url_for('web.index') }}">订单库 · 索引试跑台</a>
     <nav>
       <a href="{{ url_for('web.index') }}" class="{{ 'active' if request.endpoint == 'web.index' or request.endpoint == 'web.trial' else '' }}">索引试跑</a>
-      <a href="{{ url_for('web.orders_page') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('web.orders') or request.endpoint == 'web.create_order_view' or request.endpoint == 'web.submit_order_view' else '' }}">正式订单</a>
+      <a href="{{ url_for('web.orders_page') }}" class="{{ 'active' if request.endpoint and (request.endpoint.startswith('web.orders') or request.endpoint == 'web.handover_query_view') else '' }}">正式订单</a>
     </nav>
   </header>
 

@@ -2,15 +2,21 @@
 
 试跑期间这些操作照常写入 orders 表；试跑读取的是事务内的只读快照，
 因此互不影响，候选索引也永远不会建在 orders 表上。
+
+网页录单的单号先写入领号台账（inflight），再进入入库事务：
+事务提交后标记为 ok（草稿也算成功），回滚则标记为 void（号码作废、不补发）。
 """
 
 from __future__ import annotations
 
+import logging
 import math
 
 import psycopg
 
 from .db import get_db
+
+logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 25
 
@@ -55,6 +61,38 @@ def list_orders(page: int = 1) -> dict:
     return {"rows": rows, "page": page, "pages": pages, "total": total}
 
 
+def _claim_order_number(conn: psycopg.Connection) -> dict:
+    """从序列领取单号并登记到台账，状态为 inflight。
+
+    序列不随事务回滚，单号一旦领取即被占用；台账行先于入库事务提交，
+    保证入库过程中（含进程崩溃重启）该号都能被交接查询识别为在途。
+    """
+    return conn.execute(
+        """
+        INSERT INTO number_claims (seq_value, order_no, status)
+        SELECT s.seq_value,
+               'SO' || lpad(s.seq_value::text, 8, '0'),
+               'inflight'
+        FROM nextval('order_no_seq') AS s(seq_value)
+        RETURNING seq_value, order_no
+        """
+    ).fetchone()
+
+
+def _finish_claim(
+    conn: psycopg.Connection, seq_value: int, status: str, order_id: int | None
+) -> None:
+    """把领号记录置为终态；ok 关联订单，void 不补发。"""
+    conn.execute(
+        """
+        UPDATE number_claims
+        SET status = %s, order_id = %s, finished_at = now()
+        WHERE seq_value = %s AND status = 'inflight'
+        """,
+        (status, order_id, seq_value),
+    )
+
+
 def create_order(store_id: int, amount: str, note: str, submit: bool) -> dict:
     conn = get_db()
     try:
@@ -69,39 +107,56 @@ def create_order(store_id: int, amount: str, note: str, submit: bool) -> dict:
         raise OrderError("金额超出演示范围（不超过 1,000,000）。")
     note = (note or "").strip()[:200]
 
-    try:
-        with conn.transaction():
-            store = conn.execute(
-                "SELECT id FROM stores WHERE id = %s", (store_id,)
-            ).fetchone()
-            if store is None:
-                raise OrderError("门店不存在。")
+    # 门店等参数在领号前校验，避免无谓占用单号。
+    if conn.execute("SELECT id FROM stores WHERE id = %s", (store_id,)).fetchone() is None:
+        raise OrderError("门店不存在。")
 
-            # 先用占位单号插入，再在同一事务里换成顺序单号，
-            # 避免并发录单争抢唯一单号。
+    # 先领号（独立语句、立即提交），再进入入库事务。
+    seq_value: int | None = None
+    try:
+        claim = _claim_order_number(conn)
+        seq_value = claim["seq_value"]
+        order_no = claim["order_no"]
+        with conn.transaction():
+            # 同一事务内用已领取的单号落库，避免并发录单争抢唯一单号。
             row = conn.execute(
                 """
                 INSERT INTO orders (order_no, store_id, amount, note, status)
-                VALUES ('TMP-' || gen_random_uuid(), %s, %s, %s, 'draft')
+                VALUES (%s, %s, %s, %s, 'draft')
                 RETURNING id
                 """,
-                (store_id, round(amount_value, 2), note),
+                (order_no, store_id, round(amount_value, 2), note),
             ).fetchone()
-            conn.execute(
-                """
-                UPDATE orders
-                SET order_no = 'SO' || lpad(nextval('order_no_seq')::text, 8, '0')
-                WHERE id = %s
-                """,
-                (row["id"],),
-            )
             if submit:
                 _submit(conn, row["id"])
-            return conn.execute(
+            order = conn.execute(
                 "SELECT id, order_no, status FROM orders WHERE id = %s", (row["id"],)
             ).fetchone()
+        # 入库事务已提交：领号成功（草稿也算成功）。
+        _finish_claim(conn, seq_value, "ok", order["id"])
+        return order
+    except OrderError:
+        # 业务校验在事务内抛出，事务已回滚：单号作废、不补发。
+        if seq_value is not None:
+            _safe_void(conn, seq_value)
+        raise
     except psycopg.Error as exc:
+        if seq_value is not None:
+            _safe_void(conn, seq_value)
         raise OrderError(f"数据库执行失败：{_first_line(exc)}") from exc
+    except Exception:
+        # 兜底：任何意外失败都不让该号永久卡在 inflight。
+        if seq_value is not None:
+            _safe_void(conn, seq_value)
+        raise
+
+
+def _safe_void(conn: psycopg.Connection, seq_value: int) -> None:
+    """把回滚的领号标记作废；标记本身失败只记录日志，不掩盖原异常。"""
+    try:
+        _finish_claim(conn, seq_value, "void", None)
+    except psycopg.Error:
+        logger.exception("单号 %s 作废标记失败，仍停留在在途状态", seq_value)
 
 
 def submit_order(order_id: int) -> dict:

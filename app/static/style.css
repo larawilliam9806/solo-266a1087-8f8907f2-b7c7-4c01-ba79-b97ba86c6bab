@@ -171,6 +171,20 @@ details pre {
 .pager { display: flex; gap: 14px; align-items: center; justify-content: flex-end; margin-top: 14px; }
 .pager a { color: var(--accent); text-decoration: none; }
 
+/* 财务交接查询 */
+.handover-form { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: end; }
+.handover-form .field { flex: 1 1 260px; }
+.handover-form .actions { display: flex; gap: 10px; }
+.handover-summary { margin: 16px 0 14px; }
+.handover-summary p { margin: 0 0 10px; }
+.stuck-banner { margin: 6px 0 0; }
+.claim-badge { padding: 2px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap; font-weight: 600; }
+.claim-badge.ok { background: var(--ok-bg); color: #047857; border: 1px solid #a7f3d0; }
+.claim-badge.void { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
+.claim-badge.inflight { background: #fff7ed; color: #b45309; border: 1px solid #fed7aa; }
+.handover-table tr.claim-void td { background: #f8fafc; color: #94a3b8; }
+.stuck-table tr td { background: #fffbeb; }
+
 footer { text-align: center; color: #94a3b8; font-size: 12px; padding: 0 20px 30px; }
 
 @media (max-width: 800px) {
